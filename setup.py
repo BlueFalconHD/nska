@@ -24,12 +24,13 @@ setup(
     author_email="developer@example.com",
     url="https://github.com/example/nska",
     packages=find_packages(),
-    py_modules=["main"],
+    py_modules=["main", "nskeyedunarchiver", "coredata_visualizer"],
     python_requires=">=3.7",
     install_requires=requirements,
     entry_points={
         "console_scripts": [
             "nska=main:main",
+            "coredata-viz=coredata_visualizer:main",
         ],
     },
     classifiers=[

@@ -141,6 +141,8 @@ Examples:
   %(prog)s file.plist --no-color         # Disable colored output
   %(prog)s file.plist --debug            # Enable debug output
   %(prog)s file.plist --max-depth 3000   # Set custom recursion limit
+  %(prog)s file.plist -o output.json     # Save JSON to file and display tree
+  %(prog)s file.plist --output data.json --format json  # Save and display JSON
         """
     )
 
@@ -182,6 +184,12 @@ Examples:
         default=2000,
         help="Maximum recursion depth for NSKeyedArchiver (default: 2000)"
     )
+    
+    parser.add_argument(
+        "--output", "-o",
+        type=Path,
+        help="Save JSON output to specified file (always saves as JSON regardless of --format)"
+    )
 
     args = parser.parse_args()
 
@@ -203,6 +211,19 @@ Examples:
     try:
         result = decode_plist(args.file, debug=args.debug, max_depth=args.max_depth)
 
+        # Save to output file if specified
+        if args.output:
+            json_str = json.dumps(result, indent=args.indent, ensure_ascii=False, default=str)
+            try:
+                with open(args.output, 'w', encoding='utf-8') as f:
+                    f.write(json_str)
+                console.print(f"[green]✅ JSON output saved to:[/green] {args.output}")
+                return  # Exit after saving when output file is specified
+            except Exception as e:
+                console.print(f"[bold red]Error writing to file:[/bold red] {e}")
+                sys.exit(1)
+
+        # Display output in requested format (only when no output file specified)
         if args.format == "json":
             # Output as JSON with syntax highlighting
             json_str = json.dumps(result, indent=args.indent, ensure_ascii=False, default=str)

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>features</key>
+	<array>
+		<string>feature1</string>
+		<string>feature2</string>
+		<string>feature3</string>
+	</array>
+	<key>name</key>
+	<string>Test Application</string>
+	<key>settings</key>
+	<dict>
+		<key>count</key>
+		<integer>42</integer>
+		<key>enabled</key>
+		<true/>
+		<key>threshold</key>
+		<real>3.14</real>
+	</dict>
+	<key>version</key>
+	<string>1.0.0</string>
+</dict>
+</plist>

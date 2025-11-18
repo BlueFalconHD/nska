@@ -7,7 +7,7 @@ Decodes plist files and displays them with syntax highlighting.
 import argparse
 import sys
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, List, Optional, Tuple
 
 try:
     import nskeyedunarchiver
@@ -31,6 +31,9 @@ except ImportError:
 
 import json
 import plistlib
+import os
+import tempfile
+import uuid
 
 
 def create_tree_from_dict(data: Any, name: str = "Root") -> Tree:
@@ -68,6 +71,99 @@ def create_tree_from_dict(data: Any, name: str = "Root") -> Tree:
         add_to_tree(tree, data)
 
     return tree
+
+
+def _save_bytes_to_temp(data: bytes) -> str:
+    """Save raw bytes to a temporary .bin file and return the path."""
+    temp_dir = tempfile.gettempdir()
+    file_path = os.path.join(temp_dir, f"{uuid.uuid4().hex}.bin")
+    with open(file_path, "wb") as f:
+        f.write(data)
+    return file_path
+
+
+def _save_text_to_temp(text: str) -> str:
+    """Save text to a temporary .txt file and return the path."""
+    temp_dir = tempfile.gettempdir()
+    file_path = os.path.join(temp_dir, f"{uuid.uuid4().hex}.txt")
+    with open(file_path, "w", encoding="utf-8") as f:
+        f.write(text)
+    return file_path
+
+
+def _sanitize_for_output(
+    obj: Any,
+    *,
+    dump_nonascii_strings: bool,
+    path: str = "root",
+    saved: Optional[List[Dict[str, Any]]] = None
+) -> Tuple[Any, List[Dict[str, Any]]]:
+    """
+    Recursively transform the object for output:
+    - Save bytes to temp files and replace with placeholder strings
+    - Optionally save non-ASCII strings to temp files and replace with placeholders
+    Returns (sanitized_obj, saved_items_list)
+    """
+    if saved is None:
+        saved = []
+
+    # Bytes → save to file
+    if isinstance(obj, (bytes, bytearray)):
+        data_bytes = bytes(obj)
+        file_path = _save_bytes_to_temp(data_bytes)
+        saved.append({
+            "kind": "bytes",
+            "path": file_path,
+            "size": len(data_bytes),
+            "key_path": path,
+        })
+        return f"(Data of size {len(data_bytes)} bytes saved to {file_path})", saved
+
+    # String → optionally save if contains non-ASCII
+    if isinstance(obj, str):
+        if dump_nonascii_strings and not obj.isascii():
+            file_path = _save_text_to_temp(obj)
+            saved.append({
+                "kind": "text",
+                "path": file_path,
+                "size": len(obj),
+                "key_path": path,
+            })
+            return f"(Text (non-ASCII) length {len(obj)} saved to {file_path})", saved
+        return obj, saved
+
+    # Dict → recurse
+    if isinstance(obj, dict):
+        result: dict[Any, Any] = {}
+        for k, v in obj.items():
+            key_str = str(k)
+            new_v, saved = _sanitize_for_output(
+                v,
+                dump_nonascii_strings=dump_nonascii_strings,
+                path=f"{path}.{key_str}",
+                saved=saved,
+            )
+            result[k] = new_v
+        return result, saved
+
+    # List/Tuple → recurse
+    if isinstance(obj, (list, tuple)):
+        new_list = []
+        for idx, item in enumerate(obj):
+            new_item, saved = _sanitize_for_output(
+                item,
+                dump_nonascii_strings=dump_nonascii_strings,
+                path=f"{path}[{idx}]",
+                saved=saved,
+            )
+            new_list.append(new_item)
+        # Preserve tuple type
+        if isinstance(obj, tuple):
+            return tuple(new_list), saved
+        return new_list, saved
+
+    # Other primitives unchanged
+    return obj, saved
 
 
 def decode_plist(file_path: Path, debug: bool = False, max_depth: int = 2000) -> Dict[str, Any]:
@@ -190,6 +286,11 @@ Examples:
         type=Path,
         help="Save JSON output to specified file (always saves as JSON regardless of --format)"
     )
+    parser.add_argument(
+        "--dump-nonascii-strings",
+        action="store_true",
+        help="Save strings containing non-ASCII characters to temp files and replace with placeholders"
+    )
 
     args = parser.parse_args()
 
@@ -211,9 +312,15 @@ Examples:
     try:
         result = decode_plist(args.file, debug=args.debug, max_depth=args.max_depth)
 
+        # Sanitize output: dump bytes (and optionally non-ASCII strings) to temp files
+        sanitized_result, saved_items = _sanitize_for_output(
+            result,
+            dump_nonascii_strings=args.dump_nonascii_strings
+        )
+
         # Save to output file if specified
         if args.output:
-            json_str = json.dumps(result, indent=args.indent, ensure_ascii=False, default=str)
+            json_str = json.dumps(sanitized_result, indent=args.indent, ensure_ascii=False, default=str)
             try:
                 with open(args.output, 'w', encoding='utf-8') as f:
                     f.write(json_str)
@@ -226,7 +333,7 @@ Examples:
         # Display output in requested format (only when no output file specified)
         if args.format == "json":
             # Output as JSON with syntax highlighting
-            json_str = json.dumps(result, indent=args.indent, ensure_ascii=False, default=str)
+            json_str = json.dumps(sanitized_result, indent=args.indent, ensure_ascii=False, default=str)
             if args.no_color:
                 print(json_str)
             else:
@@ -237,10 +344,22 @@ Examples:
             if args.no_color:
                 # Fallback to simple print for no-color mode
                 import pprint
-                pprint.pprint(result)
+                pprint.pprint(sanitized_result)
             else:
-                tree = create_tree_from_dict(result, f"📄 {args.file.name}")
+                tree = create_tree_from_dict(sanitized_result, f"📄 {args.file.name}")
                 console.print(tree)
+
+        # Log saved file outputs, if any
+        if saved_items:
+            console.print()
+            console.print(f"[cyan]Saved {len(saved_items)} item(s) to temporary files:[/cyan]")
+            for item in saved_items:
+                kind = item.get("kind", "data")
+                key_path = item.get("key_path", "root")
+                size = item.get("size", "?")
+                file_path = item.get("path", "")
+                units = "bytes" if kind == "bytes" else "chars"
+                console.print(f" - {kind} at {key_path} -> {file_path} ({size} {units})")
 
     except KeyboardInterrupt:
         console.print("\n[yellow]Interrupted by user[/yellow]")
